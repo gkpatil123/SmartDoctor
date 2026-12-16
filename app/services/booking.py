@@ -35,16 +35,25 @@ def _now_time() -> datetime.time:
 # ---------------------------------------------------------------------------
 # Patient helpers
 # ---------------------------------------------------------------------------
+def normalize_phone(phone: str) -> str:
+    """Normalize phone number (strips spaces/dashes, adds +91 for 10-digit numbers)."""
+    cleaned = "".join(ch for ch in phone.strip() if ch.isdigit() or ch == "+")
+    if len(cleaned) == 10 and cleaned.isdigit():
+        return f"+91{cleaned}"
+    return cleaned
+
+
 def get_or_create_patient(
     db: Session, name: str, phone: str, language: str = "en"
 ) -> Patient:
-    patient = db.query(Patient).filter(Patient.phone == phone).first()
+    norm = normalize_phone(phone)
+    patient = db.query(Patient).filter(Patient.phone.in_([phone, norm])).first()
     if patient:
-        if patient.name != name:
+        if name and patient.name != name:
             patient.name = name
             db.commit()
         return patient
-    patient = Patient(name=name, phone=phone, language=language)
+    patient = Patient(name=name, phone=norm, language=language)
     db.add(patient)
     db.commit()
     db.refresh(patient)
@@ -52,7 +61,8 @@ def get_or_create_patient(
 
 
 def get_patient_by_phone(db: Session, phone: str) -> Optional[Patient]:
-    return db.query(Patient).filter(Patient.phone == phone).first()
+    norm = normalize_phone(phone)
+    return db.query(Patient).filter(Patient.phone.in_([phone, norm])).first()
 
 
 # ---------------------------------------------------------------------------
@@ -62,20 +72,21 @@ def get_doctors(db: Session) -> list[Doctor]:
     return db.query(Doctor).all()
 
 
-def get_doctor(db: Session, doctor_id: str) -> Optional[Doctor]:
+def get_doctor(db: Session, doctor_id: Optional[str]) -> Optional[Doctor]:
     if not doctor_id or doctor_id in ("doc-1", "doc-default"):
-        doc = db.query(Doctor).first()
+        doc = db.query(Doctor).filter(Doctor.id == doctor_id).first() if doctor_id else None
         if doc:
             return doc
-    doc = db.query(Doctor).filter(Doctor.id == doctor_id).first()
-    if not doc:
-        doc = db.query(Doctor).first()
-    return doc
+        return db.query(Doctor).first()
+    return db.query(Doctor).filter(Doctor.id == doctor_id).first()
 
 
 def seed_default_doctor(db: Session) -> Doctor:
-    """Ensure default doctor Dr. Sameer Kulkarni exists."""
-    doc = db.query(Doctor).first()
+    """Ensure default doctor Dr. Sameer Kulkarni and additional doctors exist."""
+    from app.auth import hash_password
+
+    default_pw = hash_password("doctor123")
+    doc = db.query(Doctor).filter(Doctor.id == "doc-default").first() or db.query(Doctor).first()
     if doc:
         if doc.name == "Dr. Sharma":
             doc.name = "Dr. Sameer Kulkarni"
@@ -83,83 +94,185 @@ def seed_default_doctor(db: Session) -> Doctor:
             doc.clinic_name = config.CLINIC_NAME
             doc.clinic_address = "Suite 102, Metro Health Park, FC Road, Pune"
             doc.clinic_phone = "+91 98765 43210"
+        if not doc.username:
+            doc.username = "kulkarni"
+        if not doc.password_hash:
+            doc.password_hash = default_pw
+        db.commit()
+        db.refresh(doc)
+    else:
+        doc = Doctor(
+            id="doc-default",
+            name="Dr. Sameer Kulkarni",
+            username="kulkarni",
+            password_hash=default_pw,
+            specialization="Consultant Physician & Diabetologist",
+            clinic_name=config.CLINIC_NAME,
+            clinic_address="Suite 102, Metro Health Park, FC Road, Pune",
+            clinic_phone="+91 98765 43210",
+            consultation_duration_min=30,
+        )
+        db.add(doc)
+        db.commit()
+        db.refresh(doc)
+        _audit(db, "doctor_created", f"Seeded default doctor: {doc.name}")
+
+    seed_default_schedule(db, doc.id)
+
+    extra_doctors = [
+        {
+            "id": "doc-priya",
+            "name": "Dr. Priya Deshmukh",
+            "username": "priya",
+            "specialization": "Pediatrician & Child Specialist",
+            "clinic_name": config.CLINIC_NAME,
+            "clinic_address": "Suite 104, Metro Health Park, FC Road, Pune",
+            "clinic_phone": "+91 98230 11223",
+            "consultation_duration_min": 30,
+        },
+        {
+            "id": "doc-rohan",
+            "name": "Dr. Rohan Mehta",
+            "username": "rohan",
+            "specialization": "Dentist & Implantologist",
+            "clinic_name": config.CLINIC_NAME,
+            "clinic_address": "Suite 106, Metro Health Park, FC Road, Pune",
+            "clinic_phone": "+91 97654 33445",
+            "consultation_duration_min": 30,
+        },
+    ]
+    for info in extra_doctors:
+        existing = db.query(Doctor).filter(Doctor.id == info["id"]).first()
+        if not existing:
+            d = Doctor(password_hash=default_pw, **info)
+            db.add(d)
             db.commit()
-            db.refresh(doc)
-        return doc
-    doc = Doctor(
-        id="doc-default",
-        name="Dr. Sameer Kulkarni",
-        specialization="Consultant Physician & Diabetologist",
-        clinic_name=config.CLINIC_NAME,
-        clinic_address="Suite 102, Metro Health Park, FC Road, Pune",
-        clinic_phone="+91 98765 43210",
-        consultation_duration_min=30,
-    )
-    db.add(doc)
-    db.commit()
-    db.refresh(doc)
-    _audit(db, "doctor_created", f"Seeded default doctor: {doc.name}")
+            db.refresh(d)
+            seed_default_schedule(db, d.id)
+        else:
+            changed = False
+            if not existing.username:
+                existing.username = info["username"]
+                changed = True
+            if not existing.password_hash:
+                existing.password_hash = default_pw
+                changed = True
+            if changed:
+                db.commit()
+            seed_default_schedule(db, existing.id)
+
     return doc
 
 
 def seed_default_patient(db: Session, doctor_id: str) -> Patient:
-    """Ensure exactly one initial seed patient exists."""
+    """Ensure each doctor has 2 default patients and Dr. Kulkarni has 1 initial appointment."""
+    from app.auth import hash_password
+
+    default_pw = hash_password("patient123")
+
+    # 1. Primary default patient for doc-default (Rahul Sharma)
     patient = db.query(Patient).filter(Patient.phone == "+919876543210").first()
     if not patient:
-        # Check if any patient exists
-        any_patient = db.query(Patient).first()
-        if any_patient:
-            any_patient.name = "Rahul Sharma"
-            any_patient.phone = "+919876543210"
+        patient = Patient(
+            name="Rahul Sharma",
+            phone="+919876543210",
+            password_hash=default_pw,
+            doctor_id="doc-default",
+            language="en",
+        )
+        db.add(patient)
+        db.commit()
+        db.refresh(patient)
+    else:
+        changed = False
+        if not patient.password_hash:
+            patient.password_hash = default_pw
+            changed = True
+        if not patient.doctor_id:
+            patient.doctor_id = "doc-default"
+            changed = True
+        if changed:
             db.commit()
-            db.refresh(any_patient)
-            patient = any_patient
-        else:
-            patient = Patient(
-                name="Rahul Sharma",
-                phone="+919876543210",
+
+    # Ensure doc-default has at least 1 active appointment if it has none at all
+    existing_doc_appt = (
+        db.query(Appointment).filter(Appointment.doctor_id == doctor_id).first()
+    )
+    if not existing_doc_appt:
+        today = _today()
+        appt = Appointment(
+            patient_id=patient.id,
+            doctor_id=doctor_id,
+            date=today,
+            start_time=datetime.time(10, 0),
+            end_time=datetime.time(10, 30),
+            status="confirmed",
+            notes="General health checkup & review",
+        )
+        db.add(appt)
+        try:
+            db.commit()
+        except Exception:
+            db.rollback()
+
+    # 2. Ensure every seeded doctor has 2 patients visible in their Patient Directory
+    per_doctor_seeds = {
+        "doc-default": [
+            ("Rahul Sharma", "+919876543210"),
+            ("Amit Verma", "+919988776655"),
+        ],
+        "doc-priya": [
+            ("Sneha Joshi", "+919811223344"),
+            ("Aarav Patil", "+919822334455"),
+        ],
+        "doc-rohan": [
+            ("Vikram Desai", "+919833445566"),
+            ("Ananya Rao", "+919844556677"),
+        ],
+    }
+
+    for doc_key, candidates in per_doctor_seeds.items():
+        if not db.query(Doctor).filter(Doctor.id == doc_key).first():
+            continue
+
+        # Count patients currently associated with this doctor (assigned or via appointments)
+        appt_patient_ids = {
+            row[0]
+            for row in db.query(Appointment.patient_id)
+            .filter(Appointment.doctor_id == doc_key)
+            .distinct()
+            .all()
+        }
+        assigned_patients = db.query(Patient).filter(Patient.doctor_id == doc_key).all()
+        linked_ids = appt_patient_ids | {p.id for p in assigned_patients}
+
+        for p_name, p_phone in candidates:
+            existing_p = db.query(Patient).filter(Patient.phone == p_phone).first()
+            if existing_p:
+                if existing_p.doctor_id is None and existing_p.id not in linked_ids and len(linked_ids) < 2:
+                    existing_p.doctor_id = doc_key
+                    if not existing_p.password_hash:
+                        existing_p.password_hash = default_pw
+                    db.commit()
+                    linked_ids.add(existing_p.id)
+                elif existing_p.doctor_id == doc_key:
+                    linked_ids.add(existing_p.id)
+                continue
+
+            if len(linked_ids) >= 2:
+                break
+
+            new_p = Patient(
+                name=p_name,
+                phone=p_phone,
+                password_hash=default_pw,
+                doctor_id=doc_key,
                 language="en",
             )
-            db.add(patient)
+            db.add(new_p)
             db.commit()
-            db.refresh(patient)
-    else:
-        patient.name = "Rahul Sharma"
-        db.commit()
-
-    # Ensure there is 1 active confirmed appointment for demonstration
-    today = _today()
-    confirmed = (
-        db.query(Appointment)
-        .filter(Appointment.patient_id == patient.id, Appointment.status == "confirmed")
-        .first()
-    )
-    if not confirmed:
-        # Check if slot 10:00 is taken
-        existing_slot = (
-            db.query(Appointment)
-            .filter(
-                Appointment.doctor_id == doctor_id,
-                Appointment.date == today,
-                Appointment.start_time == datetime.time(10, 0),
-            )
-            .first()
-        )
-        if not existing_slot:
-            appt = Appointment(
-                patient_id=patient.id,
-                doctor_id=doctor_id,
-                date=today,
-                start_time=datetime.time(10, 0),
-                end_time=datetime.time(10, 30),
-                status="confirmed",
-                notes="General health checkup & review",
-            )
-            db.add(appt)
-            try:
-                db.commit()
-            except Exception:
-                db.rollback()
+            db.refresh(new_p)
+            linked_ids.add(new_p.id)
 
     return patient
 

@@ -372,15 +372,15 @@ export const OverviewView = ({
             </div>
 
             <p style={{ fontSize: '12.5px', color: 'var(--text-secondary)', lineHeight: 1.5, marginBottom: '16px' }}>
-              Patients can message on WhatsApp to view free slots, book appointments, or cancel.
+              Patients book appointments via the Flutter WhatsApp User App and sync here in real time.
             </p>
 
             <button
-              onClick={() => setActiveTab('whatsapp-sim')}
+              onClick={() => setActiveTab('whatsapp-setup')}
               className="glass-btn glass-btn-emerald"
               style={{ width: '100%', fontSize: '13px' }}
             >
-              <span>Launch Simulator</span>
+              <span>WhatsApp Meta Setup</span>
               <ArrowUpRight size={16} />
             </button>
           </div>

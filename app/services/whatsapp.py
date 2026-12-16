@@ -142,7 +142,12 @@ async def send_whatsapp_message_meta(
 # ---------------------------------------------------------------------------
 # Demo transport
 # ---------------------------------------------------------------------------
-def handle_demo_message(db: Session, phone: str, text: str) -> dict:
+def handle_demo_message(
+    db: Session,
+    phone: str,
+    text: str,
+    doctor_id: Optional[str] = None,
+) -> dict:
     """Process a simulated message in Demo Mode.
 
     Returns dict with patient_message, bot_reply, state, language, is_demo.
@@ -155,7 +160,7 @@ def handle_demo_message(db: Session, phone: str, text: str) -> dict:
     record_inbound_message(db, wamid, phone, text, is_demo=True)
 
     # Process through conversation engine
-    reply = process_message(db, phone, text)
+    reply = process_message(db, phone, text, doctor_id=doctor_id)
 
     # Record outbound
     out_wamid = f"demo_reply_{uuid.uuid4().hex[:16]}"

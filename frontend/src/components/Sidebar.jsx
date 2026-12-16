@@ -13,13 +13,12 @@ import {
   Activity
 } from 'lucide-react';
 
-export const Sidebar = ({ activeTab, setActiveTab, onOpenBookModal, whatsappMode = 'demo', doctor = null }) => {
+export const Sidebar = ({ activeTab, setActiveTab, onOpenBookModal, whatsappMode = 'demo', doctor = null, role = 'doctor', onLogout }) => {
   const navItems = [
     { id: 'overview', label: 'Overview', icon: LayoutDashboard },
     { id: 'appointments', label: 'Appointments', icon: CalendarDays },
     { id: 'schedule', label: 'Schedule & Clinic', icon: CalendarClock },
     { id: 'patients', label: 'Patients Directory', icon: Users },
-    { id: 'whatsapp-sim', label: 'WhatsApp Simulator', icon: MessageSquare, badge: 'Live AI' },
     { id: 'whatsapp-setup', label: 'WhatsApp Meta Setup', icon: Settings2 },
   ];
 
@@ -215,22 +214,27 @@ export const Sidebar = ({ activeTab, setActiveTab, onOpenBookModal, whatsappMode
             <div style={{ fontSize: '13px', fontWeight: '600', color: '#FFFFFF' }}>
               {doctor?.name || 'Dr. Sameer K.'}
             </div>
-            <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Admin / Consultant</div>
+            <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+              {role === 'admin' ? 'Clinic Admin' : (doctor?.specialization || 'Doctor Portal')}
+            </div>
           </div>
         </div>
         <button 
-          title="Admin Settings"
+          title="Logout"
           style={{
-            background: 'none',
-            border: 'none',
-            color: 'var(--text-muted)',
+            background: 'rgba(244, 63, 94, 0.12)',
+            border: '1px solid rgba(244, 63, 94, 0.28)',
+            color: '#FDA4AF',
             cursor: 'pointer',
-            padding: '4px',
-            borderRadius: '6px'
+            padding: '7px',
+            borderRadius: '8px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center'
           }}
-          onClick={() => setActiveTab('whatsapp-setup')}
+          onClick={onLogout}
         >
-          <ShieldCheck size={18} />
+          <LogOut size={16} />
         </button>
       </div>
     </aside>

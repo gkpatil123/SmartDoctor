@@ -212,7 +212,12 @@ def _check_emergency(text: str) -> bool:
     return any(kw in text_lower for kw in EMERGENCY_KEYWORDS)
 
 
-def process_message(db: Session, phone: str, text: str) -> str:
+def process_message(
+    db: Session,
+    phone: str,
+    text: str,
+    doctor_id: Optional[str] = None,
+) -> str:
     """Process an incoming patient message and return the bot's reply.
 
     This is the main entry point for the conversation engine.
@@ -229,34 +234,40 @@ def process_message(db: Session, phone: str, text: str) -> str:
     state = conv.state
     ctx = _get_context(conv)
 
+    # Preserve or update selected doctor for multi-doctor Flutter user flow
+    if doctor_id:
+        ctx["selected_doctor_id"] = doctor_id
+    selected_doc_id = ctx.get("selected_doctor_id")
+    base_ctx = {"selected_doctor_id": selected_doc_id} if selected_doc_id else {}
+
     # --------------- State handlers ---------------
 
     if state == "greeting":
-        _set_state(db, conv, "language_select")
+        _set_state(db, conv, "language_select", base_ctx)
         return _t("en", "greeting")
 
     # Global commands for active conversations
     text_lower = text.lower()
     if text_lower in ("menu", "main menu"):
-        _set_state(db, conv, "main_menu", {})
+        _set_state(db, conv, "main_menu", base_ctx)
         return _t(lang, "main_menu")
 
     if text_lower in ("reset", "restart"):
-        _set_state(db, conv, "language_select")
+        _set_state(db, conv, "language_select", base_ctx)
         return _t("en", "greeting")
 
     if state == "language_select":
         if text in ("1", "english"):
             conv.language = "en"
-            _set_state(db, conv, "main_menu", {})
+            _set_state(db, conv, "main_menu", base_ctx)
             return _t("en", "language_set")
         elif text in ("2", "hindi", "हिंदी"):
             conv.language = "hi"
-            _set_state(db, conv, "main_menu", {})
+            _set_state(db, conv, "main_menu", base_ctx)
             return _t("hi", "language_set")
         elif text in ("3", "marathi", "मराठी"):
             conv.language = "mr"
-            _set_state(db, conv, "main_menu", {})
+            _set_state(db, conv, "main_menu", base_ctx)
             return _t("mr", "language_set")
         else:
             return _t("en", "greeting")
@@ -274,26 +285,28 @@ def process_message(db: Session, phone: str, text: str) -> str:
             return _handle_my_appointments(db, conv, phone, lang)
 
         elif text in ("4", "cancel", "cancel appointment"):
-            _set_state(db, conv, "ask_cancel_id", {})
+            _set_state(db, conv, "ask_cancel_id", base_ctx)
             return _t(lang, "ask_cancel_id")
 
         elif text in ("5", "reschedule", "reschedule appointment"):
-            _set_state(db, conv, "ask_reschedule_id", {})
+            _set_state(db, conv, "ask_reschedule_id", base_ctx)
             return _t(lang, "ask_reschedule_id")
 
         elif text in ("6", "clinic info", "info", "clinic"):
-            doctors = get_doctors(db)
-            doc = doctors[0] if doctors else None
+            doc = get_doctor(db, selected_doc_id) if selected_doc_id else None
+            if not doc:
+                doctors = get_doctors(db)
+                doc = doctors[0] if doctors else None
             return _t(
                 lang,
                 "clinic_info",
-                clinic_name=config.CLINIC_NAME,
+                clinic_name=(doc.clinic_name if doc and doc.clinic_name else config.CLINIC_NAME),
                 address=doc.clinic_address if doc else "Address not configured",
-                phone=config.CLINIC_PHONE,
+                phone=(doc.clinic_phone if doc and doc.clinic_phone else config.CLINIC_PHONE),
             )
 
         elif text in ("7", "receptionist", "human", "help"):
-            _set_state(db, conv, "main_menu", {})
+            _set_state(db, conv, "main_menu", base_ctx)
             return _t(lang, "receptionist")
 
         else:
@@ -316,10 +329,12 @@ def process_message(db: Session, phone: str, text: str) -> str:
         if date < today:
             return _t(lang, "past_date")
 
-        doctors = get_doctors(db)
-        if not doctors:
-            return _t(lang, "error", error="No doctors available")
-        doctor = doctors[0]
+        doctor = get_doctor(db, selected_doc_id) if selected_doc_id else None
+        if not doctor:
+            doctors = get_doctors(db)
+            if not doctors:
+                return _t(lang, "error", error="No doctors available")
+            doctor = doctors[0]
         ctx["doctor_id"] = doctor.id
         ctx["doctor_name"] = doctor.name
         ctx["date"] = date.isoformat()
@@ -396,7 +411,7 @@ def process_message(db: Session, phone: str, text: str) -> str:
                     date=datetime.date.fromisoformat(ctx["date"]),
                     start_time=datetime.time.fromisoformat(ctx["start_time"]),
                 )
-                _set_state(db, conv, "main_menu", {})
+                _set_state(db, conv, "main_menu", base_ctx)
                 return _t(
                     lang,
                     "booking_confirmed",
@@ -406,12 +421,12 @@ def process_message(db: Session, phone: str, text: str) -> str:
                     time=_format_time(appt.start_time),
                 )
             except ValueError as e:
-                _set_state(db, conv, "main_menu", {})
+                _set_state(db, conv, "main_menu", base_ctx)
                 if "already booked" in str(e):
                     return _t(lang, "booking_failed")
                 return _t(lang, "error", error=str(e))
         elif text_lower in ("no", "n", "नहीं", "नाही"):
-            _set_state(db, conv, "main_menu", {})
+            _set_state(db, conv, "main_menu", base_ctx)
             return _t(lang, "main_menu")
         else:
             return _t(lang, "invalid_input")

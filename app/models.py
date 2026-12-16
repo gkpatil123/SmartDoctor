@@ -42,6 +42,8 @@ class Patient(Base):
     id = Column(String, primary_key=True, default=_uuid)
     name = Column(String(200), nullable=False)
     phone = Column(String(20), nullable=False, unique=True, index=True)
+    password_hash = Column(String(255), nullable=True)
+    doctor_id = Column(String, ForeignKey("doctors.id"), nullable=True, index=True)
     language = Column(String(10), nullable=False, default="en")  # en, hi, mr
     created_at = Column(DateTime, default=_utcnow)
 
@@ -57,6 +59,8 @@ class Doctor(Base):
 
     id = Column(String, primary_key=True, default=_uuid)
     name = Column(String(200), nullable=False)
+    username = Column(String(100), nullable=True, unique=True, index=True)
+    password_hash = Column(String(255), nullable=True)
     specialization = Column(String(200), nullable=True)
     clinic_name = Column(String(200), nullable=True)
     clinic_address = Column(Text, nullable=True)

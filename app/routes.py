@@ -9,7 +9,13 @@ from typing import Optional
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
 from sqlalchemy.orm import Session
 
-from app.auth import authenticate_admin, require_admin
+from app.auth import (
+    authenticate_portal_user,
+    create_patient_token,
+    hash_password,
+    require_admin,
+    verify_password,
+)
 from app.database import get_db
 from app.schemas import (
     AppointmentCreate,
@@ -23,6 +29,9 @@ from app.schemas import (
     ScheduleUpdate,
     SlotOut,
     TokenResponse,
+    UserAuthResponse,
+    UserLoginRequest,
+    UserRegisterRequest,
     WhatsAppSimulateRequest,
     WhatsAppSimulateResponse,
 )
@@ -40,14 +49,90 @@ router = APIRouter()
 
 
 # ---------------------------------------------------------------------------
-# Auth
+# Auth (Doctor / Admin Portal)
 # ---------------------------------------------------------------------------
 @router.post("/api/auth/login", response_model=TokenResponse, tags=["Auth"])
-def login(req: LoginRequest):
-    token = authenticate_admin(req.username, req.password)
-    if not token:
+def login(req: LoginRequest, db: Session = Depends(get_db)):
+    auth_info = authenticate_portal_user(db, req.username, req.password)
+    if not auth_info:
         raise HTTPException(status_code=401, detail="Invalid credentials")
-    return TokenResponse(access_token=token)
+    return TokenResponse(**auth_info)
+
+
+# ---------------------------------------------------------------------------
+# Patient / User Auth (Flutter User App)
+# ---------------------------------------------------------------------------
+@router.post("/api/user/register", response_model=UserAuthResponse, status_code=201, tags=["User Auth"])
+def user_register(req: UserRegisterRequest, db: Session = Depends(get_db)):
+    from app.models import Patient
+
+    norm_phone = booking.normalize_phone(req.phone)
+    existing = db.query(Patient).filter(Patient.phone.in_([req.phone.strip(), norm_phone])).first()
+    if existing and existing.password_hash:
+        raise HTTPException(status_code=409, detail="Mobile number is already registered. Please login.")
+
+    if existing:
+        existing.name = req.name.strip()
+        existing.phone = norm_phone
+        existing.password_hash = hash_password(req.password)
+        existing.language = req.language or "en"
+        db.commit()
+        db.refresh(existing)
+        patient = existing
+    else:
+        patient = Patient(
+            name=req.name.strip(),
+            phone=norm_phone,
+            password_hash=hash_password(req.password),
+            language=req.language or "en",
+        )
+        db.add(patient)
+        db.commit()
+        db.refresh(patient)
+
+    token = create_patient_token(patient.id)
+    return UserAuthResponse(
+        access_token=token,
+        patient=PatientOut(
+            id=patient.id,
+            name=patient.name,
+            phone=patient.phone,
+            language=patient.language or "en",
+            created_at=patient.created_at,
+        ),
+    )
+
+
+@router.post("/api/user/login", response_model=UserAuthResponse, tags=["User Auth"])
+def user_login(req: UserLoginRequest, db: Session = Depends(get_db)):
+    from app.models import Appointment, Patient
+
+    norm_phone = booking.normalize_phone(req.phone)
+    patient = db.query(Patient).filter(Patient.phone.in_([req.phone.strip(), norm_phone])).first()
+    if not patient or not verify_password(req.password, patient.password_hash):
+        raise HTTPException(status_code=401, detail="Invalid mobile number or password")
+
+    appts = (
+        db.query(Appointment)
+        .filter(Appointment.patient_id == patient.id)
+        .order_by(Appointment.date.desc(), Appointment.start_time.desc())
+        .all()
+    )
+    last_appt = appts[0] if appts else None
+    token = create_patient_token(patient.id)
+    return UserAuthResponse(
+        access_token=token,
+        patient=PatientOut(
+            id=patient.id,
+            name=patient.name,
+            phone=patient.phone,
+            language=patient.language or "en",
+            created_at=patient.created_at,
+            appointments_count=len(appts),
+            last_appointment=last_appt.date if last_appt else None,
+            last_status=last_appt.status if last_appt else None,
+        ),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -72,14 +157,39 @@ def health_check(db: Session = Depends(get_db)):
 # ---------------------------------------------------------------------------
 # Doctor & Clinic Info
 # ---------------------------------------------------------------------------
+@router.get("/api/doctors", response_model=list[DoctorOut], tags=["Doctor"])
+def list_doctors(db: Session = Depends(get_db)):
+    docs = booking.get_doctors(db)
+    if not docs:
+        booking.seed_default_doctor(db)
+        docs = booking.get_doctors(db)
+    return [
+        DoctorOut(
+            id=doc.id,
+            name=doc.name,
+            username=doc.username,
+            specialization=doc.specialization,
+            clinic_name=doc.clinic_name,
+            clinic_address=doc.clinic_address,
+            clinic_phone=doc.clinic_phone,
+            consultation_duration_min=doc.consultation_duration_min,
+        )
+        for doc in docs
+    ]
+
+
 @router.get("/api/doctor", response_model=DoctorOut, tags=["Doctor"])
-def get_primary_doctor(db: Session = Depends(get_db)):
-    doc = booking.get_doctor(db, "doc-default")
+def get_primary_doctor(
+    doctor_id: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+):
+    doc = booking.get_doctor(db, doctor_id or "doc-default")
     if not doc:
         doc = booking.seed_default_doctor(db)
     return DoctorOut(
         id=doc.id,
         name=doc.name,
+        username=doc.username,
         specialization=doc.specialization,
         clinic_name=doc.clinic_name,
         clinic_address=doc.clinic_address,
@@ -93,20 +203,41 @@ def get_primary_doctor(db: Session = Depends(get_db)):
 # ---------------------------------------------------------------------------
 @router.get("/api/patients", response_model=list[PatientOut], tags=["Patients"])
 def list_patients(
+    doctor_id: Optional[str] = Query(None),
     db: Session = Depends(get_db),
     _token: str = Depends(require_admin),
 ):
+    from sqlalchemy import or_
     from app.models import Appointment, Patient
 
-    patients = db.query(Patient).order_by(Patient.created_at.desc()).all()
-    results = []
-    for p in patients:
-        appts = (
-            db.query(Appointment)
-            .filter(Appointment.patient_id == p.id)
-            .order_by(Appointment.date.desc(), Appointment.start_time.desc())
+    if doctor_id:
+        appt_patient_ids = [
+            row[0]
+            for row in db.query(Appointment.patient_id)
+            .filter(Appointment.doctor_id == doctor_id)
+            .distinct()
+            .all()
+        ]
+        patients = (
+            db.query(Patient)
+            .filter(
+                or_(
+                    Patient.doctor_id == doctor_id,
+                    Patient.id.in_(appt_patient_ids),
+                )
+            )
+            .order_by(Patient.created_at.desc())
             .all()
         )
+    else:
+        patients = db.query(Patient).order_by(Patient.created_at.desc()).all()
+
+    results = []
+    for p in patients:
+        q = db.query(Appointment).filter(Appointment.patient_id == p.id)
+        if doctor_id:
+            q = q.filter(Appointment.doctor_id == doctor_id)
+        appts = q.order_by(Appointment.date.desc(), Appointment.start_time.desc()).all()
         last_appt = appts[0] if appts else None
         results.append(
             PatientOut(
@@ -400,7 +531,7 @@ def simulate_message(
     db: Session = Depends(get_db),
 ):
     """Simulate a patient WhatsApp message in Demo Mode."""
-    result = handle_demo_message(db, req.phone, req.message)
+    result = handle_demo_message(db, req.phone, req.message, doctor_id=req.doctor_id)
     return WhatsAppSimulateResponse(**result)
 
 

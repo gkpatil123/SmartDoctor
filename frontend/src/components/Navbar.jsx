@@ -14,7 +14,6 @@ export const Navbar = ({ activeTab, onOpenBookModal, healthStatus, onRefresh }) 
     appointments: 'Appointments Management',
     schedule: 'Doctor Schedules & Timing',
     patients: 'Patient Medical Directory',
-    'whatsapp-sim': 'WhatsApp Chatbot Simulator',
     'whatsapp-setup': 'Meta Cloud API & Webhook Configuration'
   };
 

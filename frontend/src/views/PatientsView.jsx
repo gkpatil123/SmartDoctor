@@ -13,17 +13,17 @@ import {
 } from 'lucide-react';
 import { api } from '../services/api';
 
-export const PatientsView = ({ appointments = [], onOpenBookModal, setActiveTab }) => {
+export const PatientsView = ({ appointments = [], doctorId = '', doctor = null, onOpenBookModal, setActiveTab }) => {
   const [search, setSearch] = useState('');
   const [dbPatients, setDbPatients] = useState([]);
 
   useEffect(() => {
     loadPatients();
-  }, [appointments]);
+  }, [appointments, doctorId]);
 
   const loadPatients = async () => {
     try {
-      const data = await api.getPatients();
+      const data = await api.getPatients(doctorId);
       if (Array.isArray(data)) {
         setDbPatients(data);
       }
@@ -208,15 +208,6 @@ export const PatientsView = ({ appointments = [], onOpenBookModal, setActiveTab 
             </div>
 
             <div style={{ display: 'flex', gap: '8px' }}>
-              <button
-                onClick={() => setActiveTab('whatsapp-sim')}
-                className="glass-btn"
-                style={{ flex: 1, fontSize: '12px', padding: '8px' }}
-                title="Simulate WhatsApp Chat"
-              >
-                <MessageSquare size={13} color="#25D366" />
-                <span>WhatsApp</span>
-              </button>
               <button
                 onClick={onOpenBookModal}
                 className="glass-btn glass-btn-primary"

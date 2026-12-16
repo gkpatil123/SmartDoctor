@@ -5,14 +5,24 @@ import { OverviewView } from './views/OverviewView';
 import { AppointmentsView } from './views/AppointmentsView';
 import { ScheduleView } from './views/ScheduleView';
 import { PatientsView } from './views/PatientsView';
-import { WhatsAppSimulatorView } from './views/WhatsAppSimulatorView';
 import { WhatsAppSetupView } from './views/WhatsAppSetupView';
+import { LoginView } from './views/LoginView';
 import { BookModal } from './components/BookModal';
 import { RescheduleModal } from './components/RescheduleModal';
 import { api } from './services/api';
 import { CheckCircle, AlertCircle, Sparkles } from 'lucide-react';
 
 export function App() {
+  const [authSession, setAuthSession] = useState(() => {
+    const token = localStorage.getItem('smartdoctor_token');
+    if (!token) return null;
+    return {
+      token,
+      role: localStorage.getItem('smartdoctor_role') || 'admin',
+      doctorId: localStorage.getItem('smartdoctor_doctor_id') || '',
+      doctorName: localStorage.getItem('smartdoctor_doctor_name') || ''
+    };
+  });
   const [activeTab, setActiveTab] = useState('overview');
   const [appointments, setAppointments] = useState([]);
   const [doctor, setDoctor] = useState(null);
@@ -32,6 +42,7 @@ export function App() {
   };
 
   useEffect(() => {
+    if (!authSession?.token) return;
     // Initial load
     loadData(true);
 
@@ -43,15 +54,17 @@ export function App() {
     }, 3000);
 
     return () => clearInterval(interval);
-  }, []);
+  }, [authSession?.token, authSession?.doctorId]);
 
   const loadData = async (isInitial = false) => {
+    if (!authSession?.token) return;
     if (isInitial) setLoading(true);
     try {
+      const scopedDocId = authSession.doctorId || '';
       const [appts, health, doc] = await Promise.all([
-        api.getAppointments(),
+        api.getAppointments(scopedDocId),
         api.checkHealth(),
-        api.getDoctor()
+        api.getDoctor(scopedDocId)
       ]);
       setAppointments(appts || []);
       setHealthStatus(health);
@@ -61,6 +74,22 @@ export function App() {
     }
     if (isInitial) setLoading(false);
   };
+
+  const handleLoginSuccess = (session) => {
+    setAuthSession(session);
+    setActiveTab('overview');
+  };
+
+  const handleLogout = () => {
+    api.logout();
+    setAuthSession(null);
+    setAppointments([]);
+    setDoctor(null);
+  };
+
+  if (!authSession?.token) {
+    return <LoginView onLoginSuccess={handleLoginSuccess} />;
+  }
 
   const handleBookSuccess = (newAppt) => {
     loadData(false);
@@ -105,6 +134,8 @@ export function App() {
         onOpenBookModal={() => setIsBookModalOpen(true)}
         whatsappMode={healthStatus?.whatsapp_mode || 'demo'}
         doctor={doctor}
+        role={authSession.role}
+        onLogout={handleLogout}
       />
 
       {/* Main Content Area */}
@@ -149,15 +180,10 @@ export function App() {
           {activeTab === 'patients' && (
             <PatientsView
               appointments={appointments}
+              doctorId={authSession.doctorId}
+              doctor={doctor}
               onOpenBookModal={() => setIsBookModalOpen(true)}
               setActiveTab={setActiveTab}
-            />
-          )}
-
-          {activeTab === 'whatsapp-sim' && (
-            <WhatsAppSimulatorView 
-              doctor={doctor}
-              onAppointmentBooked={() => loadData(false)} 
             />
           )}
 

@@ -102,82 +102,19 @@ class ScheduleOut(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# Doctor
-# ---------------------------------------------------------------------------
-class DoctorOut(BaseModel):
-    id: str
-    name: str
-    specialization: Optional[str] = None
-    clinic_name: Optional[str] = None
-    consultation_duration_min: int
-
-    model_config = {"from_attributes": True}
-
-
-# ---------------------------------------------------------------------------
-# Patient
-# ---------------------------------------------------------------------------
-class PatientOut(BaseModel):
-    id: str
-    name: str
-    phone: str
-    language: str
-    created_at: Optional[datetime.datetime] = None
-
-    model_config = {"from_attributes": True}
-
-
-# ---------------------------------------------------------------------------
-# WhatsApp
-# ---------------------------------------------------------------------------
-class WhatsAppSimulateRequest(BaseModel):
-    phone: str = Field(..., min_length=10, max_length=20)
-    message: str = Field(..., min_length=1)
-    language: str = Field(default="en")
-
-
-class WhatsAppSimulateResponse(BaseModel):
-    patient_message: str
-    bot_reply: str
-    conversation_state: str
-    language: str
-    is_demo: bool = True
-
-
-# ---------------------------------------------------------------------------
-# Auth
-# ---------------------------------------------------------------------------
-class LoginRequest(BaseModel):
-    username: str
-    password: str
-
-
-class TokenResponse(BaseModel):
-    access_token: str
-    token_type: str = "bearer"
-
-
-# ---------------------------------------------------------------------------
-# Health
-# ---------------------------------------------------------------------------
-class HealthResponse(BaseModel):
-    status: str
-    database: str
-    whatsapp_mode: str
-    timestamp: datetime.datetime
-
-
-# ---------------------------------------------------------------------------
 # Doctor & Patient
 # ---------------------------------------------------------------------------
 class DoctorOut(BaseModel):
     id: str
     name: str
+    username: Optional[str] = None
     specialization: Optional[str] = None
     clinic_name: Optional[str] = None
     clinic_address: Optional[str] = None
     clinic_phone: Optional[str] = None
     consultation_duration_min: int = 30
+
+    model_config = {"from_attributes": True}
 
 
 class PatientOut(BaseModel):
@@ -190,3 +127,69 @@ class PatientOut(BaseModel):
     last_appointment: Optional[datetime.date] = None
     last_status: Optional[str] = None
 
+    model_config = {"from_attributes": True}
+
+
+# ---------------------------------------------------------------------------
+# Patient Auth (Flutter User App)
+# ---------------------------------------------------------------------------
+class UserRegisterRequest(BaseModel):
+    name: str = Field(..., min_length=2, max_length=200)
+    phone: str = Field(..., min_length=10, max_length=20)
+    password: str = Field(..., min_length=4, max_length=100)
+    language: str = Field(default="en")
+
+
+class UserLoginRequest(BaseModel):
+    phone: str = Field(..., min_length=10, max_length=20)
+    password: str = Field(..., min_length=1, max_length=100)
+
+
+class UserAuthResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    patient: PatientOut
+
+
+# ---------------------------------------------------------------------------
+# WhatsApp
+# ---------------------------------------------------------------------------
+class WhatsAppSimulateRequest(BaseModel):
+    phone: str = Field(..., min_length=10, max_length=20)
+    message: str = Field(..., min_length=1)
+    language: str = Field(default="en")
+    doctor_id: Optional[str] = None
+
+
+class WhatsAppSimulateResponse(BaseModel):
+    patient_message: str
+    bot_reply: str
+    conversation_state: str
+    language: str
+    is_demo: bool = True
+
+
+# ---------------------------------------------------------------------------
+# Auth (Doctor / Admin Portal)
+# ---------------------------------------------------------------------------
+class LoginRequest(BaseModel):
+    username: str
+    password: str
+
+
+class TokenResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    role: str = "admin"
+    doctor_id: Optional[str] = None
+    doctor_name: Optional[str] = None
+
+
+# ---------------------------------------------------------------------------
+# Health
+# ---------------------------------------------------------------------------
+class HealthResponse(BaseModel):
+    status: str
+    database: str
+    whatsapp_mode: str
+    timestamp: datetime.datetime

@@ -1,14 +1,14 @@
 // SmartDoctor API Client - Real Backend Integration
 
 const API_BASE = 'http://localhost:8000';
-const DEFAULT_AUTH_TOKEN = 'dev_admin_token';
 
 const getAuthHeaders = () => {
-  const token = localStorage.getItem('smartdoctor_token') || DEFAULT_AUTH_TOKEN;
-  return {
-    'Content-Type': 'application/json',
-    'Authorization': `Bearer ${token}`
-  };
+  const token = localStorage.getItem('smartdoctor_token');
+  const headers = { 'Content-Type': 'application/json' };
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
+  }
+  return headers;
 };
 
 export const api = {
@@ -28,7 +28,7 @@ export const api = {
     };
   },
 
-  // Auth Login
+  // Auth Login (Doctor / Admin)
   async login(username, password) {
     try {
       const res = await fetch(`${API_BASE}/api/auth/login`, {
@@ -39,18 +39,50 @@ export const api = {
       if (res.ok) {
         const data = await res.json();
         localStorage.setItem('smartdoctor_token', data.access_token);
-        return { success: true, token: data.access_token };
+        localStorage.setItem('smartdoctor_role', data.role || 'admin');
+        if (data.doctor_id) {
+          localStorage.setItem('smartdoctor_doctor_id', data.doctor_id);
+        } else {
+          localStorage.removeItem('smartdoctor_doctor_id');
+        }
+        if (data.doctor_name) {
+          localStorage.setItem('smartdoctor_doctor_name', data.doctor_name);
+        } else {
+          localStorage.removeItem('smartdoctor_doctor_name');
+        }
+        return { success: true, ...data };
       }
+      const err = await res.json().catch(() => ({}));
+      return { success: false, error: err.detail || 'Invalid username or password' };
     } catch (e) {
       console.error("Login request error:", e);
+      return { success: false, error: 'Cannot connect to SmartDoctor API at http://localhost:8000' };
     }
-    return { success: false, error: 'Invalid username or password' };
+  },
+
+  logout() {
+    localStorage.removeItem('smartdoctor_token');
+    localStorage.removeItem('smartdoctor_role');
+    localStorage.removeItem('smartdoctor_doctor_id');
+    localStorage.removeItem('smartdoctor_doctor_name');
+  },
+
+  // Get All Doctors
+  async getDoctors() {
+    try {
+      const res = await fetch(`${API_BASE}/api/doctors`, { signal: AbortSignal.timeout(3000) });
+      if (res.ok) return await res.json();
+    } catch (e) {
+      console.warn("Failed to fetch doctors:", e);
+    }
+    return [];
   },
 
   // Get Doctor Profile
-  async getDoctor() {
+  async getDoctor(doctorId = '') {
     try {
-      const res = await fetch(`${API_BASE}/api/doctor`, { signal: AbortSignal.timeout(3000) });
+      const query = doctorId ? `?doctor_id=${encodeURIComponent(doctorId)}` : '';
+      const res = await fetch(`${API_BASE}/api/doctor${query}`, { signal: AbortSignal.timeout(3000) });
       if (res.ok) return await res.json();
     } catch (e) {
       console.warn("Failed to fetch doctor profile:", e);
@@ -66,10 +98,11 @@ export const api = {
     };
   },
 
-  // Get Registered Patients
-  async getPatients() {
+  // Get Registered Patients (optionally scoped to logged-in doctor)
+  async getPatients(doctorId = '') {
     try {
-      const res = await fetch(`${API_BASE}/api/patients`, {
+      const query = doctorId ? `?doctor_id=${encodeURIComponent(doctorId)}` : '';
+      const res = await fetch(`${API_BASE}/api/patients${query}`, {
         headers: getAuthHeaders(),
         signal: AbortSignal.timeout(3000)
       });
@@ -98,10 +131,11 @@ export const api = {
     return [];
   },
 
-  // List all real appointments
-  async getAppointments() {
+  // List all real appointments (optionally scoped to logged-in doctor)
+  async getAppointments(doctorId = '') {
     try {
-      const res = await fetch(`${API_BASE}/api/appointments`, {
+      const query = doctorId ? `?doctor_id=${encodeURIComponent(doctorId)}` : '';
+      const res = await fetch(`${API_BASE}/api/appointments${query}`, {
         headers: getAuthHeaders(),
         signal: AbortSignal.timeout(3000)
       });
